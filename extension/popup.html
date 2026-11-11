@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Solvr</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <span class="logo" aria-hidden="true">✓</span>
+    <h1>Solvr</h1>
+    <span class="balance" id="balance" aria-live="polite"></span>
+  </header>
+
+  <form id="form">
+    <label class="toggle">
+      <span>Solve automatically</span>
+      <input type="checkbox" id="enabled" role="switch">
+    </label>
+
+    <label>
+      <span>API URL</span>
+      <input id="apiBase" type="url" placeholder="https://api.yoursite.com" required autocomplete="off">
+    </label>
+    <label>
+      <span>API key</span>
+      <input id="apiKey" type="password" placeholder="solvr_..." required autocomplete="off">
+    </label>
+
+    <div class="actions">
+      <button type="submit" id="save">Save and check</button>
+      <button type="button" id="scan" class="ghost">Solve this page</button>
+    </div>
+    <p id="status" role="status"></p>
+  </form>
+
+  <section class="types" aria-label="Captcha types">
+    <h2>Captcha types</h2>
+    <div id="typeList"></div>
+    <p class="hint">Auto solves on its own. Manual waits for “Solve this page”.</p>
+  </section>
+
+  <section class="types">
+    <h2>Text captchas</h2>
+    <div class="actions">
+      <button type="button" id="pick" class="ghost">Pick image and box</button>
+      <button type="button" id="forget" class="ghost">Forget this site</button>
+    </div>
+  </section>
+
+  <section class="types">
+    <h2>Never run on these sites</h2>
+    <textarea id="blacklist" rows="3" placeholder="one site per line, e.g. example.com" aria-label="Blocked sites"></textarea>
+  </section>
+
+  <p class="foot">Your key stays inside the extension.</p>
+  <script src="popup.js"></script>
+</body>
+</html>
