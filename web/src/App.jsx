@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { onAuthStateChanged, signOut as firebaseSignOut } from 'firebase/auth';
 import Landing from './Landing.jsx';
 import { Signup, Login } from './Auth.jsx';
 import Dashboard from './Dashboard.jsx';
@@ -7,6 +8,7 @@ import { About, Changelog, Contact, Partners, Privacy, Cookies, Refund, Dmca, Do
 import ProductPage from './products/ProductPage.jsx';
 import { PRODUCTS } from './products/index.js';
 import { clearKey, getKey } from './api.js';
+import { auth } from './firebase.js';
 
 // Hash routes: #/  #/signup  #/login  #/docs  #/terms  #/app  #/app/topup  #/app/key  #/app/usage
 const parse = () => {
@@ -42,6 +44,7 @@ export default function App() {
     window.addEventListener('hashchange', on);
     return () => window.removeEventListener('hashchange', on);
   }, []);
+  useEffect(() => onAuthStateChanged(auth, (user) => setAuthed(Boolean(user || getKey()))), []);
 
   useEffect(() => { setMenuOpen(false); setProductOpen(false); }, [path]);
 
@@ -55,7 +58,12 @@ export default function App() {
   }, [path]);
 
   const go = useCallback((p) => { location.hash = p; }, []);
-  const signOut = useCallback(() => { clearKey(); setAuthed(false); location.hash = '/'; }, []);
+  const signOut = useCallback(() => {
+    clearKey();
+    setAuthed(false);
+    firebaseSignOut(auth).catch((error) => console.error('Firebase sign-out failed', error));
+    location.hash = '/';
+  }, []);
 
   useEffect(() => {
     const titles = {

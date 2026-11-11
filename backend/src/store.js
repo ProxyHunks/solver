@@ -21,14 +21,24 @@ export class MemoryStore {
   }
 
   // The plaintext key is returned once and never stored.
-  async createUser({ email = null, telegramId = null } = {}) {
-    const id = randomUUID();
+  async createUser({ email = null, telegramId = null, uid = null } = {}) {
+    const id = uid || randomUUID();
     const apiKey = newKey();
-    this.users.set(id, { id, email, telegramId, status: 'active', createdAt: Date.now() });
+    this.users.set(id, { id, firebaseUid: uid, email, telegramId, status: 'active', createdAt: Date.now() });
     this.keyIndex.set(hashKey(apiKey), id);
     this.userKey.set(id, hashKey(apiKey));
     this.balances.set(id, 0);
     return { user: this.users.get(id), apiKey };
+  }
+
+  async ensureFirebaseUser({ uid, email = null }) {
+    const existing = this.users.get(uid);
+    if (existing) return { user: existing, apiKey: null };
+    return this.createUser({ uid, email });
+  }
+
+  async userByFirebaseUid(uid) {
+    return this.users.get(uid) ?? null;
   }
 
   async userByApiKey(apiKey) {
@@ -150,5 +160,14 @@ export class MemoryStore {
       customerBalancesMicros: [...this.balances.values()].reduce((s, v) => s + v, 0),
       byTypeToday: done.reduce((m, t) => ({ ...m, [t.kind]: (m[t.kind] || 0) + 1 }), {}),
     };
+  }
+
+  async getSettings(defaults = {}) {
+    return { ...defaults, ...(this.settings || {}) };
+  }
+
+  async setSettings(settings) {
+    this.settings = { ...(this.settings || {}), ...settings };
+    return this.settings;
   }
 }

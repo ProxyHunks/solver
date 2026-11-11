@@ -1,5 +1,7 @@
-// The API key is the login. By default it lives in sessionStorage (gone when the tab closes);
-// "Remember me" keeps it in localStorage on that device. Both are wrapped because storage can be blocked.
+// Firebase ID tokens are preferred for website requests; API keys remain supported for integrations.
+// Stored API keys are wrapped because browser storage can be blocked.
+import { auth } from './firebase.js';
+
 const KEY = 'solvr_api_key';
 
 export function getKey() {
@@ -23,7 +25,11 @@ export class ApiError extends Error {
 }
 
 export async function api(method, path, body, keyOverride) {
-  const key = keyOverride ?? getKey();
+  const key = keyOverride !== undefined
+    ? keyOverride
+    : auth.currentUser
+      ? await auth.currentUser.getIdToken()
+      : getKey();
   const res = await fetch(path, {
     method,
     headers: { 'Content-Type': 'application/json', ...(key ? { Authorization: `Bearer ${key}` } : {}) },

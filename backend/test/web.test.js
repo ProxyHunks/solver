@@ -9,13 +9,14 @@ import { DEFAULT_PRICING } from '../src/pricing.js';
 import { usdToMicros } from '../src/money.js';
 import { fakeUpstream, B64 } from './helpers.js';
 
-async function boot(configExtra = {}) {
+async function boot(configExtra = {}, firebaseAuth = null) {
   const f = fakeUpstream({ '/createTask': () => ({ json: { code: 200, answers: ['Z9'] } }) });
   const store = new MemoryStore();
   const upstream = new CaptchaSonic({ apiKey: 'sonic_test', fetchImpl: f.fetchImpl, sleep: async () => {} });
   const solver = new SolveService({ store, upstream, pricing: { ...DEFAULT_PRICING }, sleep: async () => {} });
   const app = createApp({
     store, solver, upstream, gateway: new MockGateway({ webhookSecret: 'w' }),
+    firebaseAuth,
     config: { adminToken: 'x'.repeat(30), minTopupUsd: 5, maxTopupUsd: 1000, coins: [{ coin: 'USDT', network: 'TRC20' }], ...configExtra },
   });
   const server = app.listen(0);
@@ -55,6 +56,25 @@ test('signup is rate limited per IP', async () => {
   const third = await t.req('POST', '/v1/signup', {});
   assert.equal(third.status, 429);
   assert.equal(third.body.error.code, 'rate_limited');
+  t.close();
+});
+
+test('Firebase ID tokens create and authenticate a Firestore-shaped user profile', async () => {
+  const firebaseAuth = {
+    verifyIdToken: async (token) => {
+      if (token !== 'valid-id-token') throw new Error('invalid');
+      return { uid: 'firebase-user-1', email: 'firebase@example.com' };
+    },
+  };
+  const t = await boot({}, firebaseAuth);
+  const auth = { Authorization: 'Bearer valid-id-token' };
+  const created = await t.req('POST', '/v1/auth/profile', {}, auth);
+  assert.equal(created.status, 201);
+  assert.match(created.body.apiKey, /^solvr_/);
+  assert.equal((await t.req('GET', '/v1/me', undefined, auth)).body.email, 'firebase@example.com');
+  const duplicate = await t.req('POST', '/v1/auth/profile', {}, auth);
+  assert.equal(duplicate.body.apiKey, null);
+  assert.equal((await t.req('GET', '/v1/me', undefined, { Authorization: 'Bearer invalid' })).status, 401);
   t.close();
 });
 

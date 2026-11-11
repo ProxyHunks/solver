@@ -17,7 +17,7 @@ function safeEqual(a, b) {
 const bearer = (req) => (req.headers.authorization || '').replace(/^Bearer /, '');
 const clampLimit = (v) => Math.min(Math.max(parseInt(v, 10) || 100, 1), 500);
 
-export function createApp({ store, solver, gateway, upstream, config }) {
+export function createApp({ store, solver, gateway, upstream, firebaseAuth = null, config }) {
   const app = express();
   app.disable('x-powered-by');
 
@@ -66,6 +66,7 @@ export function createApp({ store, solver, gateway, upstream, config }) {
     balanceUsd: microsToUsd(u.balanceMicros),
   });
   const per1k = (micros) => micros / 1000; // micro-USD per solve -> USD per 1,000 solves
+  const currentPricing = () => Object.fromEntries(Object.entries(solver.pricing).map(([k, v]) => [k, per1k(v)]));
 
   app.get('/api/admin/stats', adminAuth, wrap(async (_req, res) => {
     const s = await store.stats();
@@ -138,7 +139,7 @@ export function createApp({ store, solver, gateway, upstream, config }) {
   }));
 
   app.get('/api/admin/pricing', adminAuth, wrap(async (_req, res) => {
-    res.json({ per1kUsd: Object.fromEntries(Object.entries(solver.pricing).map(([k, v]) => [k, per1k(v)])) });
+    res.json({ per1kUsd: currentPricing() });
   }));
 
   // Takes USD per 1,000 solves, e.g. { "turnstile": 1.5 }. Applies immediately to new solves.
@@ -151,8 +152,51 @@ export function createApp({ store, solver, gateway, upstream, config }) {
       if (typeof v !== 'number' || !(v > 0) || v > 1000) throw new AppError(400, 'bad_request', `${kind}: price must be between 0 and 1000 USD per 1K`);
       next[kind] = Math.round(v * 1000);
     }
-    Object.assign(solver.pricing, next); // note: lives in memory; persist it in your database
-    res.json({ per1kUsd: Object.fromEntries(Object.entries(solver.pricing).map(([k, v]) => [k, per1k(v)])) });
+    await store.setSettings({
+      per1kUsd: Object.fromEntries(Object.entries({ ...solver.pricing, ...next }).map(([k, v]) => [k, per1k(v)])),
+    });
+    Object.assign(solver.pricing, next);
+    res.json({ per1kUsd: currentPricing() });
+  }));
+
+  app.get('/api/admin/settings', adminAuth, wrap(async (_req, res) => {
+    res.json({
+      per1kUsd: currentPricing(),
+      minTopupUsd: config.minTopupUsd,
+      maxTopupUsd: config.maxTopupUsd,
+    });
+  }));
+
+  app.put('/api/admin/settings', adminAuth, wrap(async (req, res) => {
+    const body = req.body || {};
+    const nextPricing = {};
+    if (body.per1kUsd !== undefined) {
+      if (!body.per1kUsd || typeof body.per1kUsd !== 'object' || Array.isArray(body.per1kUsd)) {
+        throw new AppError(400, 'bad_request', 'per1kUsd must be an object');
+      }
+      for (const [kind, value] of Object.entries(body.per1kUsd)) {
+        if (!SOLVE_KINDS.includes(kind)) throw new AppError(400, 'bad_request', `Unknown type ${kind}`);
+        if (typeof value !== 'number' || !(value > 0) || value > 1000) {
+          throw new AppError(400, 'bad_request', `${kind}: price must be between 0 and 1000 USD per 1K`);
+        }
+        nextPricing[kind] = Math.round(value * 1000);
+      }
+    }
+    const minTopupUsd = body.minTopupUsd ?? config.minTopupUsd;
+    const maxTopupUsd = body.maxTopupUsd ?? config.maxTopupUsd;
+    if (typeof minTopupUsd !== 'number' || !Number.isFinite(minTopupUsd) || minTopupUsd <= 0 ||
+        typeof maxTopupUsd !== 'number' || !Number.isFinite(maxTopupUsd) || maxTopupUsd < minTopupUsd) {
+      throw new AppError(400, 'bad_request', 'Top-up limits must be positive numbers and maximum must be at least the minimum');
+    }
+    await store.setSettings({
+      per1kUsd: Object.fromEntries(Object.entries({ ...solver.pricing, ...nextPricing }).map(([k, v]) => [k, per1k(v)])),
+      minTopupUsd,
+      maxTopupUsd,
+    });
+    Object.assign(solver.pricing, nextPricing);
+    config.minTopupUsd = minTopupUsd;
+    config.maxTopupUsd = maxTopupUsd;
+    res.json({ per1kUsd: currentPricing(), minTopupUsd, maxTopupUsd });
   }));
 
   let upstreamCache = { at: 0, value: null };
@@ -199,6 +243,20 @@ export function createApp({ store, solver, gateway, upstream, config }) {
     res.status(201).json({ apiKey }); // shown once; there is no password to reset
   }));
 
+  app.post('/v1/auth/profile', wrap(async (req, res) => {
+    if (!firebaseAuth) throw new AppError(503, 'auth_unavailable', 'Firebase Authentication is not configured');
+    const token = bearer(req);
+    if (!token) throw new AppError(401, 'unauthorized', 'Firebase ID token is required');
+    let identity;
+    try {
+      identity = await firebaseAuth.verifyIdToken(token);
+    } catch {
+      throw new AppError(401, 'unauthorized', 'Invalid Firebase ID token');
+    }
+    const { user, apiKey } = await store.ensureFirebaseUser({ uid: identity.uid, email: identity.email || null });
+    res.status(201).json({ userId: user.id, apiKey });
+  }));
+
   app.get('/v1/pricing', (_req, res) => {
     res.json({ per1kUsd: Object.fromEntries(Object.entries(solver.pricing).map(([k, v]) => [k, per1k(v)])) });
   });
@@ -215,7 +273,16 @@ export function createApp({ store, solver, gateway, upstream, config }) {
       user = u.status === 'active' ? u : null;
     } else {
       const key = bearer(req);
-      user = key ? await store.userByApiKey(key) : null;
+      if (key && key.startsWith('solvr_')) {
+        user = await store.userByApiKey(key);
+      } else if (key && firebaseAuth) {
+        try {
+          const identity = await firebaseAuth.verifyIdToken(key);
+          user = await store.userByFirebaseUid(identity.uid);
+        } catch {
+          user = null;
+        }
+      }
     }
     if (!user) throw new AppError(401, 'unauthorized', 'Missing or invalid credentials, or the account is suspended');
     req.user = user;

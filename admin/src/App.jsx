@@ -6,7 +6,7 @@ const TABS = [
   ['users', 'Users'],
   ['solves', 'Solves'],
   ['topups', 'Top-ups'],
-  ['pricing', 'Pricing'],
+  ['settings', 'Settings'],
 ];
 
 // Loads data from an admin endpoint and reloads on demand.
@@ -237,26 +237,37 @@ function Topups({ onAuth }) {
   );
 }
 
-function Pricing({ onAuth }) {
-  const l = useLoad('/pricing');
+function Settings({ onAuth }) {
+  const l = useLoad('/settings');
   const [edit, setEdit] = useState({});
+  const [minTopupUsd, setMinTopupUsd] = useState('');
+  const [maxTopupUsd, setMaxTopupUsd] = useState('');
   const [msg, setMsg] = useState('');
+  useEffect(() => {
+    if (l.data) {
+      setMinTopupUsd(String(l.data.minTopupUsd));
+      setMaxTopupUsd(String(l.data.maxTopupUsd));
+    }
+  }, [l.data]);
   if (l.error) return <Problem error={l.error} onAuth={onAuth} />;
   const save = async (e) => {
     e.preventDefault();
     const per1kUsd = Object.fromEntries(Object.entries(edit).filter(([, v]) => v !== '').map(([k, v]) => [k, Number(v)]));
-    if (!Object.keys(per1kUsd).length) return;
     try {
-      await api('PUT', '/pricing', { per1kUsd });
+      await api('PUT', '/settings', {
+        per1kUsd,
+        minTopupUsd: Number(minTopupUsd),
+        maxTopupUsd: Number(maxTopupUsd),
+      });
       setEdit({});
-      setMsg('Saved. New solves use these prices now.');
+      setMsg('Settings saved.');
       l.reload();
     } catch (err) { setMsg(err.message); if (err.status === 401) onAuth(); }
   };
   return (
     <section>
-      <div className="head"><h2>Pricing</h2></div>
-      <p className="sub">What customers pay, in USD per 1,000 successful solves. Keep each price above your CaptchaSonic cost for that type.</p>
+      <div className="head"><h2>Settings</h2></div>
+      <p className="sub">Set customer prices per 1,000 successful solves and top-up limits. Changes are saved to Firestore.</p>
       {l.data && (
         <form onSubmit={save} className="pricing">
           {Object.entries(l.data.per1kUsd).map(([k, v]) => (
@@ -265,7 +276,15 @@ function Pricing({ onAuth }) {
               <input id={`price-${k}`} type="number" step="0.01" min="0.01" placeholder={String(v)} value={edit[k] ?? ''} onChange={(e) => setEdit({ ...edit, [k]: e.target.value })} />
             </label>
           ))}
-          <div className="row end"><button type="submit">Save prices</button></div>
+          <label className="price-row">
+            <span>Minimum top-up<small>USD</small></span>
+            <input id="min-topup" type="number" step="0.01" min="0.01" required value={minTopupUsd} onChange={(e) => setMinTopupUsd(e.target.value)} />
+          </label>
+          <label className="price-row">
+            <span>Maximum top-up<small>USD</small></span>
+            <input id="max-topup" type="number" step="0.01" min="0.01" required value={maxTopupUsd} onChange={(e) => setMaxTopupUsd(e.target.value)} />
+          </label>
+          <div className="row end"><button type="submit">Save settings</button></div>
         </form>
       )}
       {msg && <p className="note" role="status">{msg}</p>}
@@ -303,7 +322,7 @@ export default function App() {
   useEffect(() => { location.hash = tab; }, [tab]);
 
   if (!authed) return <Login onDone={() => setAuthed(true)} />;
-  const View = { overview: Overview, users: Users, solves: Solves, topups: Topups, pricing: Pricing }[tab];
+  const View = { overview: Overview, users: Users, solves: Solves, topups: Topups, settings: Settings }[tab];
   return (
     <div className="shell">
       <header>

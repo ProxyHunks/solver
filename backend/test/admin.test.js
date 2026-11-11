@@ -92,10 +92,27 @@ test('pricing: update in USD per 1K and the next solve uses it', async () => {
   await t.store.post({ userId: body.userId, type: 'topup', amountMicros: usdToMicros(1), refId: 's' });
   const put = await t.admin('PUT', '/api/admin/pricing', { per1kUsd: { ocr: 2.5 } });
   assert.equal(put.body.per1kUsd.ocr, 2.5);
+  assert.equal((await t.store.getSettings()).per1kUsd.ocr, 2.5);
   const solved = await t.req('POST', '/v1/solve', { type: 'ocr', queries: [B64] }, { Authorization: `Bearer ${body.apiKey}` });
   assert.equal(solved.body.chargedUsd, 0.0025);
   assert.equal((await t.admin('PUT', '/api/admin/pricing', { per1kUsd: { nonsense: 1 } })).status, 400);
   assert.equal((await t.admin('PUT', '/api/admin/pricing', { per1kUsd: { ocr: -1 } })).status, 400);
+  t.close();
+});
+
+test('admin settings persist solve prices and top-up limits', async () => {
+  const t = await boot();
+  const saved = await t.admin('PUT', '/api/admin/settings', {
+    per1kUsd: { ocr: 3 },
+    minTopupUsd: 8,
+    maxTopupUsd: 80,
+  });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.body.per1kUsd.ocr, 3);
+  assert.equal(saved.body.minTopupUsd, 8);
+  assert.equal((await t.admin('GET', '/api/admin/settings')).body.maxTopupUsd, 80);
+  assert.equal((await t.store.getSettings()).minTopupUsd, 8);
+  assert.equal((await t.admin('PUT', '/api/admin/settings', { minTopupUsd: 90, maxTopupUsd: 80 })).status, 400);
   t.close();
 });
 
